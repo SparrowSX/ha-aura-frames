@@ -14,6 +14,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import AuraApiError, AuraAuthError, AuraClient
@@ -27,6 +28,7 @@ from .const import (
     MANUAL_WINDOW_END,
     MANUAL_WINDOW_START,
     ONLINE_GRACE_SECONDS,
+    PHOTO_REPORT_DELAY_SECONDS,
     POWER_STATE_FORCED_OFF,
     POWER_STATE_FORCED_ON,
     POWER_STATE_NORMAL,
@@ -98,6 +100,7 @@ class AuraFramesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # the floor under asked-for updates and the span a failed poll may
         # be bridged for are measured against it.
         self._last_read: float | None = None
+        self._last_write: float | None = None
         # Presses arrive faster than the frame is written: a motion sensor
         # and a presence sensor firing in the same second send two turn_on
         # calls, each a read and a write against the cloud. Taking them one at
@@ -254,12 +257,89 @@ class AuraFramesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_read = monotonic()
         if _LOGGER.isEnabledFor(logging.DEBUG):
             _LOGGER.debug("Aura frame settings: %s", self._settings_of(frame))
+            # The photo, by its own name. Which one the frame is showing is
+            # the question this integration had wrong for three attempts, so
+            # a reading that can be held against the glass is worth a line.
+            shown = (frame.get("last_impression") or {}).get("asset") or {}
+            _LOGGER.debug(
+                "Aura frame reports photo %s",
+                shown.get("original_file_name") or shown.get("id") or "none",
+            )
         self._pace_the_poll(frame)
         self._adopt_wanted_times(frame)
         if (held := await self._async_hold_the_manual_state(frame)) is not None:
             frame = {**frame, **held}
         self._async_sync_device(frame)
+        # Beside the poll, not in it: the nudge is a question for the next
+        # read, so making this one wait for it would only slow the reading
+        # the entities are waiting on, and a nudge that fails must not cost
+        # a poll that worked.
+        self.config_entry.async_create_background_task(
+            self.hass,
+            self._async_ask_the_frame_to_report(),
+            "aura-frames-ask-for-the-photo",
+        )
         return frame
+
+    async def _async_write_to_the_frame(self, call: Any, *args: Any) -> Any:
+        """Send one change to the frame, and note that the frame was written to.
+
+        Every write makes the frame report the photo it is showing, so the
+        nudge at the end of a poll has nothing to add right after one. This
+        is the one place that knows a write went out, so it is the one place
+        that records it.
+        """
+        self._last_write = monotonic()
+        return await call(self.frame_id, *args)
+
+    async def _async_ask_the_frame_to_report(self) -> None:
+        """Write to the frame, so the next read carries the photo it shows.
+
+        ``last_impression`` does not follow the slideshow by itself. Measured
+        against the living frame: over eight hours in which the glass turned
+        some forty-seven times and the integration polled around four hundred
+        and seventy times without writing, the reported photo moved once. A
+        write moves it, and about twenty seconds later the record names what
+        the glass is actually showing -- eleven writes a minute apart gave
+        the same photo nine times over and then the next one, in step with a
+        ten-minute slideshow rather than at random.
+
+        That is also what made this look unreadable for three attempts. Until
+        10 December the switch wrote its window the wrong way round, so the
+        frame never matched it and ``_async_hold_the_manual_state`` wrote a
+        correction on every single poll -- and the photo followed the
+        slideshow all day, by accident. Fixing the switch took the writes
+        away, and the photo stood still.
+
+        The smallest write the API takes is the frame's own time zone, sent
+        back unchanged. It goes out after the read rather than before: the
+        frame needs those twenty seconds, which is less than a poll, so the
+        answer is waiting by the time the next one asks. A display being held
+        off is left alone -- a dark frame has no photo to report.
+        """
+        if not self.display_wanted_on:
+            return
+        if (
+            self._last_write is not None
+            and monotonic() - self._last_write < PHOTO_REPORT_DELAY_SECONDS
+        ):
+            # Something has just written to the frame -- the switch, a
+            # button, the manual-state correction. That write asks the same
+            # question this one would, and its answer is already on its way.
+            return
+        time_zone = (self.data or {}).get("time_zone")
+        if not isinstance(time_zone, str) or not time_zone:
+            return
+        try:
+            await self._async_write_to_the_frame(
+                self.client.update_frame,
+                {"user_set_time_zone": time_zone},
+            )
+        except (AuraApiError, AuraAuthError) as err:
+            # A poll that read the frame fine is not worth failing over a
+            # nudge that did not go through: the next one asks again, and
+            # the worst of it is one stale photo.
+            _LOGGER.debug("Could not ask the Aura frame to report: %s", err)
 
     async def async_update_on_request(self) -> bool:
         """Read the frame because someone asked, but not too often.
@@ -399,13 +479,31 @@ class AuraFramesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_next_photo(self) -> None:
         """Advance to the next photo."""
-        await self.client.next_photo(self.frame_id)
-        await self.async_request_refresh()
+        await self._async_write_to_the_frame(self.client.next_photo)
+        await self._async_read_once_the_frame_has_caught_up()
 
     async def async_previous_photo(self) -> None:
         """Go back to the previous photo."""
-        await self.client.previous_photo(self.frame_id)
+        await self._async_write_to_the_frame(self.client.previous_photo)
+        await self._async_read_once_the_frame_has_caught_up()
+
+    async def _async_read_once_the_frame_has_caught_up(self) -> None:
+        """Read now, and again once the frame has reported the new photo.
+
+        A press moves the slideshow on the glass at once, but the record
+        follows about twenty seconds later, so refreshing only straight away
+        showed the photo the frame had just left -- the press looked as if it
+        had done nothing. The immediate refresh is still worth making: it
+        restarts the coordinator's interval, so the next poll is a full
+        interval after the press rather than arriving seconds behind it.
+        """
         await self.async_request_refresh()
+
+        async def _read_again(_now: datetime) -> None:
+            """Read once the frame has had its say."""
+            await self.async_request_refresh()
+
+        async_call_later(self.hass, PHOTO_REPORT_DELAY_SECONDS, _read_again)
 
     @callback
     def _persist(self, **values: Any) -> None:
@@ -521,7 +619,9 @@ class AuraFramesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             time_zone=time_zone,
             **self._manual_times(wanted_on),
         )
-        await self.client.update_frame(self.frame_id, payload)
+        await self._async_write_to_the_frame(
+            self.client.update_frame, payload
+        )
         # Note what was written in the last reading straight away. The
         # refresh below is debounced, so a press right behind this one could
         # otherwise still see the old window and write it all again.
@@ -578,7 +678,9 @@ class AuraFramesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             wall_clock(frame.get(SCHEDULE_FIELD_ON)),
         )
         try:
-            await self.client.update_frame(self.frame_id, payload)
+            await self._async_write_to_the_frame(
+                self.client.update_frame, payload
+            )
         except AuraApiError as err:
             # A correction that fails is not worth failing the poll over:
             # the next one tries again.
@@ -619,8 +721,8 @@ class AuraFramesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         times = self._wanted_times(frame)
         times[moved] = f"{datetime.now(ZoneInfo(time_zone)):%H:%M:%S}"
 
-        await self.client.update_frame(
-            self.frame_id,
+        await self._async_write_to_the_frame(
+            self.client.update_frame,
             self._schedule_write(sleep=True, time_zone=time_zone, **times),
         )
         self._persist(**{STORAGE_POWER_STATE: power_state})
@@ -663,8 +765,8 @@ class AuraFramesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         frame = await self.client.get_frame(self.frame_id)
         time_zone = frame.get("time_zone") or "Europe/Berlin"
-        await self.client.update_frame(
-            self.frame_id,
+        await self._async_write_to_the_frame(
+            self.client.update_frame,
             self._schedule_write(
                 sleep=None, time_zone=time_zone, **self._wanted_times(frame)
             ),
@@ -697,8 +799,8 @@ class AuraFramesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             sleep = mode == DISPLAY_MODE_SCHEDULE
             power_state = POWER_STATE_NORMAL
 
-        await self.client.update_frame(
-            self.frame_id,
+        await self._async_write_to_the_frame(
+            self.client.update_frame,
             self._schedule_write(sleep=sleep, time_zone=time_zone, **times),
         )
         self._persist(

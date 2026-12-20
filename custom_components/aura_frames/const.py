@@ -75,6 +75,14 @@ SLIDESHOW_INTERVAL_FIELD = "slideshow_interval"
 # into a request every five.
 UPDATE_INTERVAL_FLOOR_SECONDS = 30
 
+# How long the frame takes to answer a write with the photo it is showing.
+# Measured against the living frame on 2026-12-17 and again on 2026-12-20:
+# three writes an hour apart were followed by a fresh reading after 21, 22
+# and 22 seconds, and never sooner. Reading before that is reading the photo
+# the frame has just left, which is what made the button presses look as if
+# they did nothing.
+PHOTO_REPORT_DELAY_SECONDS = 25
+
 # How often the frame is read while Home Assistant itself holds the display
 # off. Nothing moves on a dark frame: the slideshow stands still, so the
 # photo cannot go stale, and the heartbeat is all that is left worth
