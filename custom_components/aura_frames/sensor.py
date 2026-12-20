@@ -19,26 +19,10 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     async_add_entities(
         [
-            AuraCurrentPhotoSensor(coordinator),
             AuraNumAssetsSensor(coordinator),
             AuraWifiSensor(coordinator),
         ]
     )
-
-
-class AuraCurrentPhotoSensor(AuraFrameEntity, SensorEntity):
-    """Sensor showing the currently displayed photo."""
-
-    _attr_translation_key = "current_photo"
-    _attr_icon = "mdi:image"
-
-    @property
-    def native_value(self) -> str | None:
-        """Return the current photo file name."""
-        asset = self.coordinator.current_asset()
-        if not asset:
-            return None
-        return asset.get("original_file_name") or asset.get("file_name")
 
 
 class AuraNumAssetsSensor(AuraFrameEntity, SensorEntity):

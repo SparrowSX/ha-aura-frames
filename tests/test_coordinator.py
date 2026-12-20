@@ -22,6 +22,7 @@ from custom_components.aura_frames.const import (
     CONF_USER_ID,
     DOMAIN,
     ONLINE_GRACE_SECONDS,
+    PHOTO_REPORT_DELAY_SECONDS,
     POWER_STATE_FORCED_OFF,
     POWER_STATE_FORCED_ON,
     POWER_STATE_NORMAL,
@@ -38,6 +39,7 @@ from custom_components.aura_frames.const import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -625,7 +627,13 @@ async def test_a_poll_leaves_a_frame_already_held_alone(
     mock_client: AsyncMock,
     frame: dict,
 ) -> None:
-    """A frame nothing has touched costs one comparison, not a write."""
+    """A frame nothing has touched costs one comparison, not a correction.
+
+    The poll does write to such a frame -- that is how it asks which photo
+    is showing -- but what it writes is the frame's own time zone and
+    nothing else. A schedule going out here would mean the correction fired
+    on a frame that was already where it belongs.
+    """
     manual_mode(hass, init_integration)
     frame["scheduled_display_off_at"] = "1969-12-31T02:59:00.000Z"
     frame["scheduled_display_on_at"] = "1969-12-31T03:00:00.000Z"
@@ -636,7 +644,8 @@ async def test_a_poll_leaves_a_frame_already_held_alone(
     )
     await hass.async_block_till_done()
 
-    mock_client.update_frame.assert_not_called()
+    for call in mock_client.update_frame.call_args_list:
+        assert call.args[1] == {"user_set_time_zone": "Europe/Berlin"}
 
 
 async def test_a_poll_holds_the_mode_too(
@@ -1462,3 +1471,123 @@ async def test_the_online_window_does_not_follow_the_poll_rate(
     await poll(hass)
 
     assert coordinator.is_online() is expected
+
+
+async def test_a_poll_asks_the_frame_which_photo_it_is_showing(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_client: AsyncMock,
+) -> None:
+    """The record only names the running photo once the frame is written to.
+
+    Measured against the living frame: through eight hours of a slideshow
+    turning every ten minutes, polling alone moved the reported photo once.
+    A write moves it, so every poll sends the smallest one the API takes.
+    """
+    mock_client.update_frame.reset_mock()
+
+    await poll(hass)
+
+    mock_client.update_frame.assert_called_once()
+    assert mock_client.update_frame.call_args.args[1] == {
+        "user_set_time_zone": "Europe/Berlin"
+    }
+
+
+async def test_a_frame_held_dark_is_not_asked(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_client: AsyncMock,
+    frame: dict,
+) -> None:
+    """A display being held off has no photo to report.
+
+    The frame is given the window that holds it dark, so the correction has
+    nothing to do either and any write here would be the question about a
+    photo that is not being shown.
+    """
+    manual_mode(hass, init_integration, wanted_on=False)
+    frame["scheduled_display_sleep"] = True
+    frame["scheduled_display_off_at"] = "1969-12-31T03:00:00.000Z"
+    frame["scheduled_display_on_at"] = "1970-01-01T02:59:00.000Z"
+    mock_client.update_frame.reset_mock()
+
+    await poll(hass)
+
+    mock_client.update_frame.assert_not_called()
+
+
+async def test_a_write_that_just_went_out_counts_as_the_question(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_client: AsyncMock,
+    frame: dict,
+) -> None:
+    """The correction is a write too, so the poll does not write twice.
+
+    Any write makes the frame report, so a poll that has just corrected the
+    frame's window has already asked, and asking again would be a second
+    request for the same answer.
+    """
+    manual_mode(hass, init_integration)
+    frame["scheduled_display_off_at"] = "1969-12-31T22:00:00.000Z"
+    mock_client.update_frame.reset_mock()
+
+    await poll(hass)
+
+    mock_client.update_frame.assert_called_once()
+    assert "scheduled_display_off_at" in mock_client.update_frame.call_args.args[1]
+
+
+async def test_a_pressed_button_is_read_again_once_the_frame_has_caught_up(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_client: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A press shows on the glass at once and in the record much later."""
+    coordinator: AuraFramesCoordinator = init_integration.runtime_data
+    await settle(hass, freezer, REQUESTED_UPDATE_FLOOR_SECONDS + 1)
+    mock_client.get_frame.reset_mock()
+
+    await coordinator.async_next_photo()
+    await hass.async_block_till_done()
+    straight_away = mock_client.get_frame.call_count
+
+    freezer.tick(timedelta(seconds=PHOTO_REPORT_DELAY_SECONDS + 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_client.next_photo.called
+    assert mock_client.get_frame.call_count > straight_away
+
+
+async def test_the_retired_photo_name_sensor_is_taken_out_of_the_registry(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_client: AsyncMock,
+) -> None:
+    """An installation that had the old sensor should not keep its corpse.
+
+    Dropping the entity from the platform leaves the registry entry behind,
+    and Home Assistant then lists it as unavailable for good. Setting up has
+    to clear it, or every installation that ever ran the sensor keeps a dead
+    row that only a hand can delete.
+    """
+    config_entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    stale = registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        f"{FRAME_ID}_current_photo",
+        config_entry=config_entry,
+        suggested_object_id="flur_current_photo",
+    )
+    assert registry.async_get(stale.entity_id) is not None
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert registry.async_get(stale.entity_id) is None
+    # The photo itself is still there to look at.
+    assert hass.states.get("image.flur_current_photo") is not None

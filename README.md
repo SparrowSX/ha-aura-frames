@@ -13,8 +13,8 @@ Home Assistant custom integration to control [Aura](https://auraframes.com) digi
 - The wanted schedule as two editable times, sent to the frame when changed
 - Display mode select: the frame's automatic mode, its schedule, or manual
 - Manual mode holds the display where the switch says, poll by poll
-- Online status, current photo, photo count, Wi-Fi network sensors
-- The current photo as an image entity, ready for a picture card
+- Online status, photo count, Wi-Fi network sensors
+- The photo the frame is showing, as an image entity for a picture card
 - Config flow with email/password login
 - German and English translations, including automatic re-authentication
 - Keeps serving the last reading across a brief API or DNS outage
@@ -174,8 +174,39 @@ Changing the slideshow in the Aura app is enough; the next poll picks the new
 pace up. A frame that reports no slideshow setting is read every minute.
 
 What this buys is the current photo: the image entity can only be as fresh as
-the poll that feeds it, and pressing next or previous refreshes it at once
-anyway.
+the poll that feeds it.
+
+### Asking the frame which photo it is showing
+
+Reading the frame is not enough on its own. The record carries the running
+photo in `last_impression`, but that field does not follow the slideshow by
+itself: through eight hours in which the glass turned about forty-seven times
+and this integration read the frame some four hundred and seventy times, the
+reported photo moved once.
+
+What moves it is a **write**. About twenty seconds after anything is written
+to the frame, the record names the photo the glass is actually showing. So
+every poll ends by sending the smallest write the API takes -- the frame's
+own time zone, sent back unchanged -- and the next poll reads the answer.
+
+Measured against a frame whose slideshow runs at ten minutes: eleven writes a
+minute apart returned the same photo nine times over and then the next one,
+in step with the slideshow rather than at random. The same run repeated with
+the schedule written back instead of the time zone, with the same result.
+
+A write that has just gone out for another reason -- the switch, a button,
+the correction that holds the manual state -- asks the same question, so no
+second one follows it. A display this integration is holding off is not asked
+at all: a dark frame has no photo to report.
+
+One thing in that record stays unreliable: the time the frame says it saw the
+photo. It is months out of date even when the photo id is right, so nothing
+here is built on it. Three earlier attempts at this feature failed by taking
+that stamp as the test of whether the reading was fresh.
+
+The next and previous buttons are read twice for the same reason: once
+straight away, which also restarts the poll clock, and again once the frame
+has had its twenty seconds to report where it moved to.
 
 ### While the display is off
 
