@@ -7,6 +7,7 @@ import logging
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import AuraApiError, AuraAuthError, AuraClient
@@ -16,6 +17,7 @@ from .const import (
     CONF_EMAIL,
     CONF_PASSWORD,
     CONF_USER_ID,
+    DOMAIN,
     STORAGE_SAVED_SCHEDULE,
     STORAGE_WANTED_OFF,
     STORAGE_WANTED_ON,
@@ -85,6 +87,30 @@ def _async_take_up_the_remembered_schedule(
     hass.config_entries.async_update_entry(entry, data=data)
 
 
+@callback
+def _async_forget_the_photo_name_sensor(hass: HomeAssistant, frame_id: str) -> None:
+    """Take out the sensor that gave the running photo as a file name.
+
+    It reported what the frame calls the file, which is a bare UUID with
+    .jpeg on the end and says nothing to anybody reading it; the image
+    entity shows the photo itself. Dropping it from the sensor platform is
+    not enough on its own -- on every installation that has run this
+    integration before, the registry keeps the entity and Home Assistant
+    lists it as unavailable, saying the integration no longer provides it,
+    until somebody deletes it by hand. Nobody should have to, so it is taken
+    out here.
+
+    This can go once the installations that had it are long past it.
+    """
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{frame_id}_current_photo"
+    )
+    if entity_id is not None:
+        _LOGGER.debug("Removing the retired photo-name sensor %s", entity_id)
+        registry.async_remove(entity_id)
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: AuraFramesConfigEntry
 ) -> bool:
@@ -129,6 +155,8 @@ async def async_setup_entry(
     await coordinator.async_config_entry_first_refresh()
 
     entry.runtime_data = coordinator
+
+    _async_forget_the_photo_name_sensor(hass, coordinator.frame_id)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True

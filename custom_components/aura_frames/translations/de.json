@@ -67,9 +67,6 @@
       }
     },
     "sensor": {
-      "current_photo": {
-        "name": "Aktuelles Foto"
-      },
       "num_assets": {
         "name": "Fotoanzahl"
       },

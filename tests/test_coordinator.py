@@ -39,6 +39,7 @@ from custom_components.aura_frames.const import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -1559,3 +1560,34 @@ async def test_a_pressed_button_is_read_again_once_the_frame_has_caught_up(
 
     assert mock_client.next_photo.called
     assert mock_client.get_frame.call_count > straight_away
+
+
+async def test_the_retired_photo_name_sensor_is_taken_out_of_the_registry(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_client: AsyncMock,
+) -> None:
+    """An installation that had the old sensor should not keep its corpse.
+
+    Dropping the entity from the platform leaves the registry entry behind,
+    and Home Assistant then lists it as unavailable for good. Setting up has
+    to clear it, or every installation that ever ran the sensor keeps a dead
+    row that only a hand can delete.
+    """
+    config_entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    stale = registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        f"{FRAME_ID}_current_photo",
+        config_entry=config_entry,
+        suggested_object_id="flur_current_photo",
+    )
+    assert registry.async_get(stale.entity_id) is not None
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert registry.async_get(stale.entity_id) is None
+    # The photo itself is still there to look at.
+    assert hass.states.get("image.flur_current_photo") is not None
