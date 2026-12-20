@@ -2,7 +2,7 @@
 Home Assistant custom integration to control [Aura](https://auraframes.com) digital picture frames via the unofficial REST API.
 
 [![Static Badge](https://img.shields.io/badge/HACS-Custom-41BDF5?style=for-the-badge&logo=homeassistantcommunitystore&logoColor=white)](https://github.com/hacs/integration) 
-[![GitHub Release](https://img.shields.io/github/v/release/sparrowsx/hacs-aura-frames?style=for-the-badge)](https://github.com/sparrowsx/hacs-aura-frames/releases)
+[![GitHub Release](https://img.shields.io/github/v/release/sparrowsx/ha-aura-frames?style=for-the-badge)](https://github.com/sparrowsx/ha-aura-frames/releases)
 
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?logo=buymeacoffee&logoColor=000000)](https://buymeacoffee.com/cptthejacko)
 
@@ -22,7 +22,7 @@ Home Assistant custom integration to control [Aura](https://auraframes.com) digi
 
 ## Installation
 
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=sparrowsx&repository=hacs-aura-frames&category=Integration)
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=sparrowsx&repository=ha-aura-frames&category=Integration)
 
 ### Manual (development)
 
