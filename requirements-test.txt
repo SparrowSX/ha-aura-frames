@@ -4,3 +4,9 @@
 # tests against, along with a matching pytest and the fixtures from the Home
 # Assistant test suite. Bump this one line to test against a newer core.
 pytest-homeassistant-custom-component==0.13.358
+
+# habluetooth 10 dropped util.recover_adapter, which the fixtures of
+# pytest-homeassistant-custom-component 0.13.358 still patch: every test then
+# fails at setup. 9.0.0 is what the last green run had. Drop this pin with
+# the next bump of the line above.
+habluetooth<10

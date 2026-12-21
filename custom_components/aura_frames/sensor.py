@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from homeassistant.components.sensor import SensorEntity
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -39,10 +40,16 @@ class AuraNumAssetsSensor(AuraFrameEntity, SensorEntity):
 
 
 class AuraWifiSensor(AuraFrameEntity, SensorEntity):
-    """Sensor showing the Wi-Fi network name."""
+    """Sensor showing the Wi-Fi network name.
+
+    Diagnostic: it says something about the frame's connection, not about
+    what it shows, so it belongs on the device page rather than on a
+    dashboard Home Assistant builds by itself.
+    """
 
     _attr_translation_key = "wifi_network"
     _attr_icon = "mdi:wifi"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     @property
     def native_value(self) -> str | None:

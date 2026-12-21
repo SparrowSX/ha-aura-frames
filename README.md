@@ -12,6 +12,7 @@ Home Assistant custom integration to control [Aura](https://auraframes.com) digi
 - Display on/off via schedule manipulation (no native power API)
 - The wanted schedule as two editable times, sent to the frame when changed
 - Display mode select: the frame's automatic mode, its schedule, or manual
+- Slideshow interval in minutes, readable and settable
 - Manual mode holds the display where the switch says, poll by poll
 - Online status, photo count, Wi-Fi network sensors
 - The photo the frame is showing, as an image entity for a picture card
@@ -172,6 +173,21 @@ the poll at the minute above, since it is finer than the slideshow already.
 
 Changing the slideshow in the Aura app is enough; the next poll picks the new
 pace up. A frame that reports no slideshow setting is read every minute.
+
+### Setting the slideshow interval
+
+The *Slideshow interval* entity shows that same setting in minutes and sets
+it: a new value is sent to the frame in seconds, as the Aura app does, and
+the frame is read straight after, so the poll moves to the new pace at once
+rather than with the next reading. What the entity shows is always what the
+frame reports, so a change made in the app turns up here too. A value the app
+set below a minute shows as a fraction.
+
+It takes whole minutes from one to 1440 (a day). Those bounds are this
+integration's, not the API's. Tried on a living frame on 2026-12-21: set to
+seven minutes from Home Assistant, the frame kept 420 s across a restart and
+moved on at 00:58, 01:05 and 01:12 -- seven minutes apart, as asked, with
+`slideshow_auto` staying false throughout.
 
 What this buys is the current photo: the image entity can only be as fresh as
 the poll that feeds it.

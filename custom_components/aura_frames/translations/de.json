@@ -56,6 +56,11 @@
         "name": "Aktuelles Foto"
       }
     },
+    "number": {
+      "slideshow_interval": {
+        "name": "Wechselintervall"
+      }
+    },
     "select": {
       "display_mode": {
         "name": "Anzeigemodus",
