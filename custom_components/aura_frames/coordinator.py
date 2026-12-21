@@ -73,6 +73,19 @@ def wall_clock(value: Any) -> str | None:
     return None
 
 
+def slideshow_seconds(frame: dict[str, Any]) -> int | float | None:
+    """Return how many seconds the frame shows each photo, if it says.
+
+    Aura's app writes the field, so it can be absent on a frame this has
+    never been seen on, and a bool or a slideshow of zero seconds is not a
+    pace. None means there is nothing to go by.
+    """
+    cycle = frame.get(SLIDESHOW_INTERVAL_FIELD)
+    if isinstance(cycle, bool) or not isinstance(cycle, (int, float)) or cycle <= 0:
+        return None
+    return cycle
+
+
 def frame_model(frame: dict[str, Any]) -> str | None:
     """Return what to show as the device model.
 
@@ -389,17 +402,15 @@ class AuraFramesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         display is lit -- so this slows down for the switch, not for the
         frame.
         """
-        cycle = frame.get(SLIDESHOW_INTERVAL_FIELD)
+        cycle = slideshow_seconds(frame)
         if not self.display_wanted_on:
             wanted = UPDATE_INTERVAL_DARK_SECONDS
             because = "the display is being held off"
-        elif (
-            isinstance(cycle, bool)
-            or not isinstance(cycle, (int, float))
-            or cycle <= 0
-        ):
+        elif cycle is None:
             wanted = UPDATE_INTERVAL_SECONDS
-            because = f"the slideshow reports {cycle!r}"
+            because = (
+                f"the slideshow reports {frame.get(SLIDESHOW_INTERVAL_FIELD)!r}"
+            )
         else:
             wanted = min(
                 UPDATE_INTERVAL_SECONDS,
@@ -808,6 +819,20 @@ class AuraFramesCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 STORAGE_DISPLAY_MODE: mode,
                 STORAGE_POWER_STATE: power_state,
             }
+        )
+        await self.async_request_refresh()
+
+    async def async_set_slideshow_interval(self, seconds: int) -> None:
+        """Tell the frame how long to show each photo, then read it back.
+
+        The field is the one the Aura app writes for its slideshow setting,
+        so this is the same change made from Home Assistant. Reading the
+        frame right after is what moves the poll to the new pace, since the
+        pace is taken from the frame's record rather than from what was
+        sent.
+        """
+        await self._async_write_to_the_frame(
+            self.client.update_frame, {SLIDESHOW_INTERVAL_FIELD: seconds}
         )
         await self.async_request_refresh()
 

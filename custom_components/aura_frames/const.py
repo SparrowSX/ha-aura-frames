@@ -69,6 +69,13 @@ UPDATE_INTERVAL_SECONDS = 60
 # slower one leaves it at the interval above.
 SLIDESHOW_INTERVAL_FIELD = "slideshow_interval"
 
+# What the slideshow interval entity lets through, in minutes. A minute is
+# the smallest step a number in minutes has; a day is the longest a photo
+# is plausibly meant to stay. Neither is a limit the API is known to set --
+# the frame has only been seen with values the Aura app wrote.
+SLIDESHOW_INTERVAL_MIN_MINUTES = 1
+SLIDESHOW_INTERVAL_MAX_MINUTES = 1440
+
 # The fastest the poll may get, however short the slideshow is set. Half the
 # slideshow interval keeps what Home Assistant shows less than half a cycle
 # behind the frame, but a frame flipping every ten seconds must not turn
